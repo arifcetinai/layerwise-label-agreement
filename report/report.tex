@@ -1,0 +1,337 @@
+\documentclass{article}
+\usepackage[nonatbib]{project}
+\usepackage{watml}
+
+\usepackage[normalem]{ulem}
+\usepackage{setspace}
+% use Times
+\usepackage{times}
+% For figures
+\usepackage{graphicx} % more modern
+%\usepackage{epsfig} % less modern
+%\usepackage{subfig} 
+
+% path to figure folder
+\graphicspath{{figures/}}
+
+% bib file for references
+\addbibresource{references.bib}
+
+\setlength{\bibitemsep}{0pt}
+\AtEveryBibitem{\ifentrytype{inproceedings}{\clearfield{note}}{}}
+\newcommand{\orc}{$^{*}$}
+
+\title{When Does Layer-Wise Label Agreement Help Detect Noisy Labels?\\ Aggregation, Redundancy and the Limits of Injection-Based Self-Validation}
+
+\author{
+	Arif Cetin (Student ID: 21290968) \\
+	University of Waterloo \\
+	CS480 Course Project Final Report (Fall 2026)
+}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+A simple way to find mislabeled examples is to flag examples whose label disagrees with the labels of their nearest neighbours in the final layer of a frozen pretrained model.
+We measure this label agreement in every layer of three frozen vision transformers, in a benchmark of 603 runs on eleven image datasets with synthetic, human and verified real label noise, and ask when combining layers helps and whether layers can be combined without clean labels.
+Averaging agreement over layers helps when many layers are almost as informative as the best one (MedMNIST, EuroSAT, Fashion-MNIST) and hurts when the final layer dominates (CIFAR, Flowers-102, Pets, Food-101N); a simple equicorrelation model predicts which of the two happens in 95\% of runs.
+Layer weights fitted only on label flips that we inject ourselves gave a small gain in a pre-registered evaluation, were not consistently better than logistic regression, and failed under instance-dependent noise on PathMNIST. A plain ensemble of three backbones was the best detector of verified real errors.
+How well injected flips rank detectors depends strongly on the noise: well for pair noise and CIFAR-10N, hardly at all for pixel-space instance-dependent noise.
+At 1\% false-positive rate the best method finds only 10--35\% of the verified errors, and controlled experiments show that neighbour agreement is neither sufficient nor necessary for a correct label.
+\end{abstract}
+
+\section{Introduction}
+Real datasets contain label errors: on average at least 3.3\% of the test labels in ten common benchmarks are estimated to be wrong \parencite{northcutt2021pervasive}.
+Training-free detectors find such errors with a frozen pretrained model: they embed the images and flag examples whose label disagrees with the labels of their $k$ nearest neighbours in the final layer \parencite{zhu2022simifeat,disalvo2025wann,bozkurt2025nnk}.
+However, intermediate layers of vision transformers (ViTs) can keep information that the final layer loses \parencite{uselis2025ilc,odonnat2026layer,ciernik2026alf,dejara2026trajectories}.
+This project studies label agreement in all layers of a frozen ViT and asks four questions:
+\begin{itemize}[leftmargin=*,nosep]
+\item When does averaging label agreement over layers improve label-error detection, and why?
+\item Can layers, and several backbones, be combined without clean labels?
+\item Can label flips that we inject ourselves replace clean labels when we choose or fit a detector?
+\item What can neighbour agreement not detect, even in principle?
+\end{itemize}
+We answer them in one benchmark of 603 runs: three backbones, eleven image datasets, synthetic class-conditional and instance-dependent noise, human labels and verified real errors, all evaluated with the same detectors and metrics.
+Neighbour agreement, ensembling and Fisher's discriminant \parencite{fisher1936lda} are classical; our contribution is the empirical analysis, including its negative results.
+
+\section{Related Work}
+\textbf{Neighbour-based label-error detection.}
+Deep $k$NN methods \parencite{papernot2018dknn,bahri2020deepknn,kong2020knnenhanced} and prediction depth \parencite{baldock2021difficulty} use neighbours in several layers of a network trained on the task.
+SimiFeat \parencite{zhu2022simifeat} and WANN \parencite{disalvo2025wann} use final-layer neighbours of a frozen model, \textcite{bozkurt2025nnk} the geometry of foundation-model features, and confident learning \parencite{northcutt2021cl} out-of-fold predicted probabilities; ALED \parencite{chaudhry2026aled} lists multi-depth features as future work. We found no study of label agreement across the layers of a frozen model (without a systematic review).
+\textbf{Choosing a detector without labels} is hard in outlier detection \parencite{ma2023uoms}; injected synthetic anomalies serve as one surrogate criterion in time-series anomaly detection \parencite{goswami2023tsad}, as injected flips do here.
+
+\section{Method}
+\subsection{Layer-wise label agreement}
+Each image passes once through a frozen ViT with 12 blocks.
+From every block we keep the CLS token and the mean of the patch tokens, and we also keep the final embedding. This gives 25 representations.
+Features are centred and $\ell_2$-normalised, and the $k$ nearest neighbours $\mathcal N_r^k(i)$ of example $i$ in representation $r$ are found by cosine similarity, excluding $i$ itself.
+With given (possibly noisy) labels $\tilde y$, the \emph{agreement} of example $i$ and its error score are
+\begin{equation}
+a_{r,k}(i)=\frac1k\sum_{j\in\mathcal N_r^k(i)}\mathds 1[\tilde y_j=\tilde y_i],\qquad s_{r,k}(i)=1-a_{r,k}(i).
+\end{equation}
+We use a bank of 29 score columns: the 24 intermediate representations with $k{=}10$ and the final embedding with $k\in\{10,25,50,100,250\}$.
+The \emph{layer profile} is the uniform average of the 24 intermediate columns.
+
+\subsection{Combining columns without clean labels}
+Without clean labels we cannot measure which detector works best, so we create our own validation data: we change about 10\% of the given labels (\emph{injection}), so the flipped examples are known.
+Our original method fits a logistic regression (LR) on the 29 columns to recover these flips and then selects one of eight candidates (the five final-layer columns, the profile, a deep profile over blocks 7--12, and the LR) by how well it recovers the flips of a second, independent injection.
+
+Selecting one candidate wastes information when several layers are informative, so we also weight all 29 columns.
+Let $\tilde y'$ be one injected label vector, $t_i=\mathds 1[\tilde y'_i\neq\tilde y_i]$ the injected flips, and $S'\in\mathbb R^{N\times29}$ the score bank recomputed with $\tilde y'$.
+We estimate the separation of flipped and unflipped examples and the pooled within-group covariance:
+\begin{equation}
+\hat\delta=\bar S'_{t=1}-\bar S'_{t=0},\qquad
+\hat\Sigma=\frac{1}{N-2}\sum_{g\in\{0,1\}}\ \sum_{i:\,t_i=g}(S'_i-\bar S'_{t=g})(S'_i-\bar S'_{t=g})^{\top}.
+\end{equation}
+The weights maximise a Fisher-type ratio over the probability simplex:
+\begin{equation}
+w^\star=\arg\max_{w\ge 0,\ \mathbf 1^\top w=1}\ J(w),\qquad J(w)=\frac{w^\top\hat\delta}{\sqrt{w^\top\hat\Sigma w}}.
+\label{eq:J}
+\end{equation}
+The final score of example $i$ is $\sum_j w^\star_j s_j(i)$, computed with the \emph{given} labels.
+$\hat\Sigma$ discounts columns that carry nearly the same evidence and favours informative columns that make different errors. Without the constraints, the maximiser of $J$ is Fisher's direction $\hat\Sigma^{-1}\hat\delta$. Because $J$ is scale-invariant, \eqref{eq:J} has the same solution direction as $\min_{v\ge 0}\tfrac12 v^\top\hat\Sigma v-\hat\delta^\top v$ (for positive definite $\hat\Sigma$), which we solve by cyclic coordinate descent before normalising $v$.
+
+Injected flips should look like real errors. Besides uniform flips we use four operators:
+\begin{itemize}[leftmargin=*,nosep]
+\item \textbf{cc1} (class-conditional): a random 10\% of examples move from class $c$ to class $c'$ with probability proportional to $(T_{cc'}+\epsilon)/(p_{c'}+\epsilon)$, where $T$ is the confusion of the given labels among final-layer 10-NN neighbours, $p$ the class frequencies and $\epsilon=10^{-3}$.
+\item \textbf{conf} (confidence-controlled): like cc1, but flips start only from examples whose given label agrees with at least half of 20 reference neighbours from the other half of a fixed random split. This makes it less likely to flip examples that are already mislabeled.
+\item \textbf{hard} and \textbf{conf\_hard}: like cc1 and conf, but the new label is the most frequent other label among the reference neighbours, which makes the flips harder to detect.
+\end{itemize}
+
+\subsection{An equicorrelation model for averaging}
+To explain when averaging helps we use the classical result for averaging correlated signals. Let $d'=(\mu_1-\mu_0)/\sqrt{(\sigma_1^2+\sigma_0^2)/2}$ be the separation of noisy and clean examples in one column. If $m$ columns had the same $d'$, variance and within-group correlation $\bar\rho$, their average would have
+\begin{equation}
+d'_{\mathrm{avg}}=\bar d'\sqrt{\frac{m}{1+(m-1)\bar\rho}}.
+\end{equation}
+Averaging helps when many columns are about equally informative and $\bar\rho$ is moderate. We apply this to the 24 intermediate columns with the true noise mask, as a diagnostic, not a detector.
+
+\section{Experimental Setup}
+\textbf{Backbones.} DINOv2 ViT-S/14 \parencite{oquab2024dinov2}, a supervised ViT-B/16 \parencite{dosovitskiy2021vit,steiner2022augreg} and CLIP ViT-B/16 \parencite{radford2021clip}, all from \texttt{timm} and frozen. Images are resized to $224{\times}224$.
+
+\textbf{Benchmark.} A \emph{run} is one combination of backbone, image set and label vector; the same label vectors are used for all three backbones.
+Table~\ref{tab:data} lists the 201 label settings, giving $3\times201=603$ runs.
+Every image set with clean labels receives the same 16 synthetic label vectors: symmetric (uniform other class) and pair ($c\to c{+}1$) noise at 20\% and 40\% with seeds 1--3, and two instance-dependent noises at 20\% and 40\%. The pixel-space noise relabels the images whose $16{\times}16$ grey-pixel neighbours disagree most with their label (as the most frequent other label among those neighbours); the CNN-based noise relabels the images that a ResNet-50 probe finds least likely to belong to their class. The 28\,px MedMNIST versions use the same label vectors as 64\,px.
+Real noise comes from three sources: the CIFAR-10N/100N human labels \parencite{wei2022cifarn}; the CIFAR-10/100 test sets, where a label counts as an error if fewer than 3 of 5 annotators chose it \parencite{northcutt2021pervasive} (54 of 10{,}000 labels in CIFAR-10, 585 in CIFAR-100); and Food-101N \parencite{lee2018cleannet}, web images labelled by the Food-101 class they were collected for, of which we use the 57{,}608 with a human verification (18.5\% are marked as wrong). Food-101N has no corrected labels, so its verification is used only for evaluation, and its neighbour graphs are built on the verified subset; removing 482 duplicate images filed under two classes changed the main AUROCs by $<0.002$.
+We add no synthetic noise to the CIFAR test sets (they serve as real-error sets) and use PathMNIST only at 64\,px.
+
+\begin{table}[t]
+\centering\small
+\caption{\textbf{Benchmark.} Synthetic: 16 label vectors per image set (symmetric and pair at 20/40\% with 3 seeds; pixel-space and CNN-based instance-dependent at 20/40\%). 201 settings, each run with three backbones. Images are stored at the given size and resized to $224{\times}224$. Sources: \textcite{krizhevsky2009cifar,yang2023medmnistv2,helber2019eurosat,xiao2017fmnist,nilsback2008flowers,cimpoi2014dtd,parkhi2012pets}.}
+\label{tab:data}
+\setlength\tabcolsep{4pt}
+\begin{tabular}{@{}lrrrlr@{}}
+\toprule
+image set & images & classes & px & labels & settings \\
+\midrule
+CIFAR-10/100 train & 50.0k & 10/100 & 32 & synthetic & $2\times16$ \\
+\quad CIFAR-10N (5 label sets), CIFAR-100N & 50.0k & 10/100 & 32 & human & 6 \\
+CIFAR-10/100 test & 10.0k & 10/100 & 32 & verified errors & 2 \\
+Blood/Derma/PathMNIST & 12.0k/7.0k/90.0k & 8/7/9 & 64 & synthetic & $3\times16$ \\
+Blood/DermaMNIST & 12.0k/7.0k & 8/7 & 28 & synthetic & $2\times16$ \\
+EuroSAT & 27.0k & 10 & 64 & synthetic & 16 \\
+Fashion-MNIST & 60.0k & 10 & 28 & synthetic & 16 \\
+Flowers-102 & 8.2k & 102 & 96 & synthetic & 16 \\
+DTD & 5.6k & 47 & 96 & synthetic & 16 \\
+Oxford-IIIT Pets & 7.3k & 37 & 96 & synthetic & 16 \\
+Food-101N, verified subset & 57.6k & 101 & 96 & verified web labels & 1 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Protocol.} The study grew in stages. The detectors and the analysis plan were developed on CIFAR, MedMNIST, EuroSAT, Fashion-MNIST and Flowers-102. Four comparisons (below) were then fixed and evaluated once on 90 pre-registered runs (DTD and Pets with symmetric, pair and CNN-based noise, and the two CIFAR test sets). Food-101N was evaluated afterwards under a separately frozen protocol with the same detectors, seeds and metrics. Finally we completed the matrix (pixel-space noise for five image sets, all backbones and noise types for 28\,px MedMNIST; 102 runs) and re-ran every experiment in one pipeline. Only the four comparisons on the 90 pre-registered runs are confirmatory; all other comparisons are descriptive, and most of the benchmark was seen during development. The low-FPR metrics, the linear probes and the failure cases were added after the pre-registered evaluation.
+
+\textbf{Methods.}
+\begin{itemize}[leftmargin=*,nosep]
+\item \textbf{S1/S2}: covariance-aware weights fitted on conf/cc1 injections; \textbf{Top5}: uniform weights on the five columns that best recover the injected flips; \textbf{LR}: logistic regression on the 29 columns.
+\item \textbf{M1}: covariance-aware weights over the columns of all three backbones (87 columns); \textbf{M2}: the mean over backbones of $z$-scored final-layer scores averaged over $k$ (an ensemble without injection).
+\item \textbf{Baselines}: the original selection method, fixed detectors, and the official WANN and SimiFeat code on our final-layer features (for large datasets SimiFeat's exact nearest neighbours are computed in chunks).
+\end{itemize}
+
+\textbf{Metrics and statistics.} The main metric is AUROC for separating mislabeled from correct examples. For real errors we also report the true-positive rate (TPR, the share of errors found) at 1\% and 5\% false-positive rate (FPR), with random tie-breaking. Fitted methods are averaged over 3 injections per run and operator (2 for M1). Values marked \orc{} use clean labels and serve only as references.
+The pre-registered comparisons are S1 vs.\ original (P1), M1 vs.\ original (P2), M1 vs.\ M2 (P3) and S1 vs.\ S2 (P4). An improvement is claimed only if the mean difference is positive, its 95\% bootstrap confidence interval (CI) over the 12 backbone$\times$dataset clusters excludes zero, and it is positive on at least 3 of the 4 datasets. We resample clusters because runs that share images or noise are not independent; for the whole benchmark we report the same statistics over its 51 clusters, which are themselves correlated (CIFAR-N shares images with CIFAR, 28\,px with 64\,px MedMNIST).
+
+\section{Results}
+\subsection{Layer-wise agreement and feature usefulness}
+Whether averaging over layers helps depends on the dataset, and the datasets are ordered by one diagnostic: the share of layers whose $d'$ comes within 80\% of the best layer (Table~\ref{tab:layers}).
+\begin{itemize}[leftmargin=*,nosep]
+\item \textbf{Few layers close to the best (CIFAR, CIFAR-N, Flowers-102, Pets, Food-101N, DTD).} In these ten rows the profile is significantly worse than the final layer with the best $k$\orc{} in 217 of 267 runs and better in 22, 17 of them on DTD.
+\item \textbf{Many layers close to the best (MedMNIST at both resolutions, EuroSAT, Fashion-MNIST).} The profile is better in 272 of 336 runs and worse in 42. In 278 runs it also beats the best single representation and $k$\orc{} (Figure~\ref{fig:mech}a), so the gain comes from combining layers, not from finding one better layer. The domain alone does not decide: EuroSAT and Fashion-MNIST behave like MedMNIST, Flowers-102 and Pets like CIFAR.
+\item \textbf{Instance-dependent noise weakens the gain.} On 64\,px MedMNIST the profile is better in 107 of 108 runs with symmetric or pair noise, but in only 16 of 36 runs with instance-dependent noise (worse in 16).
+\end{itemize}
+
+\begin{table}[t]
+\centering\small
+\caption{\textbf{Layer profile by image set} (all backbones and label vectors), sorted by the share of layers near the best. Left: profile vs.\ final layer with the best $k$\orc{} (paired bootstrap 95\% CI), and runs where the profile beats the best single representation and $k$\orc. Right: clean-label diagnostics\orc{} on the 24 intermediate columns: $d'$ of the final layer ($k{=}10$) and of the profile relative to the best layer, share of layers within 80\% of the best $d'$, mean within-group correlation $\bar\rho$.}
+\label{tab:layers}
+\setlength\tabcolsep{3pt}
+\begin{tabular}{@{}lr ccc c cccc@{}}
+\toprule
+& & \multicolumn{3}{c}{profile vs.\ oracle-$k$ final} & beats best & \multicolumn{4}{c}{diagnostics\orc} \\
+\cmidrule(lr){3-5}\cmidrule(l){7-10}
+image set & runs & better & n.s. & worse & single\orc & $\frac{d'_{\mathrm{final}}}{d'_{\max}}$ & $\frac{d'_{\mathrm{profile}}}{d'_{\max}}$ & near max & $\bar\rho$ \\
+\midrule
+Pets & 48 & 0 & 0 & 48 & 0 & 1.01 & 0.58 & 0.07 & 0.37 \\
+Food-101N & 3 & 0 & 0 & 3 & 0 & 1.01 & 0.75 & 0.11 & 0.40 \\
+Flowers-102 & 48 & 0 & 5 & 43 & 4 & 1.00 & 0.57 & 0.14 & 0.50 \\
+CIFAR-100N & 3 & 0 & 0 & 3 & 0 & 1.01 & 0.71 & 0.17 & 0.56 \\
+CIFAR-10N & 15 & 0 & 0 & 15 & 0 & 1.01 & 0.64 & 0.17 & 0.48 \\
+CIFAR-100 & 48 & 5 & 1 & 42 & 6 & 1.01 & 0.78 & 0.18 & 0.47 \\
+CIFAR-10 & 48 & 0 & 0 & 48 & 0 & 1.01 & 0.77 & 0.19 & 0.38 \\
+CIFAR-100 test & 3 & 0 & 1 & 2 & 0 & 0.98 & 0.85 & 0.21 & 0.50 \\
+CIFAR-10 test & 3 & 0 & 3 & 0 & 0 & 0.88 & 0.93 & 0.31 & 0.48 \\
+DTD & 48 & 17 & 18 & 13 & 16 & 0.92 & 0.93 & 0.37 & 0.52 \\
+BloodMNIST & 48 & 41 & 3 & 4 & 39 & 0.88 & 1.20 & 0.64 & 0.42 \\
+Fashion-MNIST & 48 & 29 & 5 & 14 & 31 & 0.95 & 1.14 & 0.67 & 0.50 \\
+EuroSAT & 48 & 42 & 1 & 5 & 41 & 0.89 & 1.21 & 0.78 & 0.47 \\
+PathMNIST & 48 & 38 & 1 & 9 & 36 & 0.89 & 1.35 & 0.80 & 0.41 \\
+BloodMNIST 28\,px & 48 & 42 & 2 & 4 & 43 & 0.90 & 1.20 & 0.85 & 0.47 \\
+DermaMNIST & 48 & 44 & 1 & 3 & 45 & 0.92 & 1.11 & 0.95 & 0.65 \\
+DermaMNIST 28\,px & 48 & 36 & 9 & 3 & 43 & 0.93 & 1.11 & 0.97 & 0.67 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.7\linewidth]{mechanism.pdf}
+\vspace{-5mm}
+\caption{\textbf{All 603 runs.} (a) AUROC of the layer profile vs.\ the best single representation and $k$\orc; above the diagonal, averaging beats every single representation. (b) Observed $d'$ of the profile vs.\ the equicorrelation model.}
+\label{fig:mech}
+\end{figure}
+
+\textbf{Why.} Where the profile hurts, the final layer is the best layer and fewer than 40\% of the layers come within 80\% of it, so averaging dilutes one dominant layer.
+Where it helps, 64--97\% of the layers are nearly as good as the best one, and their errors are only moderately correlated ($\bar\rho\approx0.4$--$0.7$), so their average separates noisy from clean examples better than any single layer.
+The equicorrelation model captures this quantitatively (Figure~\ref{fig:mech}b): over all 603 runs it predicts the profile's $d'$ with a median relative error of 4.5\% and correctly predicts whether the profile beats the final layer in 95\% of runs. It assumes equal layers, so it cannot say \emph{which} layers to use.
+
+\textbf{Feature usefulness.} We trained a linear softmax probe on the clean labels\orc{} of each representation. Over the 36 backbone--image-set units per synthetic noise condition (symmetric or pair), final-layer probe accuracy is strongly associated with final-layer detection AUROC (Spearman $\rho=0.88$--$0.91$) but does \emph{not} explain the gain from averaging layers (profile minus final layer with the best $k$\orc; $\rho=-0.37$ to $-0.10$); the gain is associated with how \emph{flat} the probe accuracy is across layers ($\rho=0.68$--$0.82$).
+Within one domain these associations are weaker and inconsistent (flatness vs.\ gain: $\rho$ from $-0.55$ to $0.50$), so they largely reflect differences between domains; the units are also not independent, since the backbones share each image set.
+Like the equicorrelation model, the probes need clean labels, so neither can select a detector.
+
+\subsection{Detector performance and aggregation}\label{sec:detectors}
+\begin{table}[t]
+\centering\small
+\caption{\textbf{Mean AUROC over backbones and label vectors.} Synthetic columns: 96 (CIFAR), 144 (MedMNIST), 96 (28\,px) and 240 (other: EuroSAT, Fashion-MNIST, Flowers-102, DTD, Pets) runs. Real noise: CIFAR-N human labels (18 runs), CIFAR test sets (C10, C100) and Food-101N (3 runs each). Pre-reg.: the 90 pre-registered runs. WANN, SimiFeat: official code on our features. Bold: best method per column, excluding \orc{} clean-label references.}
+\label{tab:main}
+\setlength\tabcolsep{2.6pt}
+\begin{tabular}{@{}lcccc|cccc|cc@{}}
+\toprule
+& \multicolumn{4}{c|}{synthetic noise} & \multicolumn{4}{c|}{real noise} & & \\
+method & CIFAR & Med. & 28\,px & other & CIFAR-N & C10 & C100 & Food & all 603 & pre-reg. \\
+\midrule
+final layer, $k{=}10$ & 0.917 & 0.882 & 0.838 & 0.909 & 0.973 & 0.870 & 0.784 & 0.859 & 0.893 & 0.874 \\
+final layer, mean over $k$ & 0.944 & 0.909 & 0.864 & 0.932 & 0.980 & 0.891 & 0.788 & 0.888 & 0.918 & 0.898 \\
+layer profile & 0.909 & 0.922 & 0.885 & 0.911 & 0.952 & 0.871 & 0.765 & 0.839 & 0.909 & 0.864 \\
+WANN & 0.912 & 0.858 & 0.818 & 0.898 & 0.948 & 0.748 & 0.714 & 0.802 & 0.877 & 0.859 \\
+SimiFeat & 0.927 & 0.889 & 0.850 & 0.919 & 0.975 & 0.862 & 0.784 & 0.851 & 0.902 & 0.889 \\
+\midrule
+original (selection) & 0.940 & 0.924 & 0.886 & 0.937 & 0.978 & 0.904 & 0.795 & 0.890 & 0.926 & 0.905 \\
+Top5 & 0.944 & 0.918 & 0.876 & 0.937 & 0.981 & 0.892 & 0.797 & 0.888 & 0.924 & 0.903 \\
+LR & 0.943 & 0.923 & 0.886 & 0.939 & 0.981 & 0.898 & 0.809 & 0.884 & 0.928 & 0.909 \\
+S2: covariance-aware (cc1) & 0.945 & 0.924 & 0.887 & 0.940 & 0.982 & 0.892 & 0.798 & 0.876 & 0.929 & 0.909 \\
+S1: covariance-aware (conf) & 0.945 & 0.925 & 0.888 & 0.941 & 0.982 & 0.891 & 0.800 & 0.880 & 0.929 & 0.909 \\
+\midrule
+M2: 3 backbones, ensemble & \textbf{0.960} & 0.923 & 0.880 & 0.945 & 0.989 & \textbf{0.923} & \textbf{0.833} & \textbf{0.913} & 0.932 & 0.916 \\
+M1: 3 backbones, cov.-aware & 0.959 & \textbf{0.930} & \textbf{0.894} & \textbf{0.951} & \textbf{0.990} & 0.912 & 0.815 & 0.899 & \textbf{0.938} & \textbf{0.923} \\
+\midrule
+final layer, best $k$\orc & 0.944 & 0.909 & 0.864 & 0.933 & 0.980 & 0.887 & 0.792 & 0.891 & 0.918 & 0.901 \\
+cov.-aware, true noise\orc & 0.947 & 0.929 & 0.890 & 0.943 & 0.982 & 0.902 & 0.805 & 0.884 & 0.932 & 0.911 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:main} gives the main results. The four pre-registered comparisons (mean AUROC difference, 95\% CI, 90 runs) are:
+\begin{itemize}[leftmargin=*,nosep]
+\item \textbf{S1 $-$ original: $+0.0037$ $[+0.0020,+0.0048]$.} Better on three of the four datasets, worse on CIFAR-10 test ($-0.012$). This meets the pre-registered rule, but the effect is small.
+\item \textbf{M1 $-$ original: $+0.0176$ $[+0.0097,+0.0274]$.} Better on all four datasets.
+\item \textbf{M1 $-$ M2: $+0.0073$ $[+0.0016,+0.0114]$.} Negative on both real-error test sets, so the rule is not met. Most of the gain of M1 comes from ensembling: M2 alone improves on the original method by $+0.0103$.
+\item \textbf{S1 $-$ S2: $+0.0000$ $[-0.0003,+0.0004]$.} The choice of injection operator did not measurably change detection.
+\end{itemize}
+Over all 603 runs (descriptive) the differences have the same sign and are smaller for P1 and P2: $+0.0029$ $[+0.0020,+0.0038]$ (positive on 14 of 17 image sets), $+0.0119$ $[+0.0089,+0.0158]$ (17 of 17), $+0.0061$ $[+0.0040,+0.0081]$ (12 of 17) and $+0.0004$ $[+0.0003,+0.0005]$.
+
+\textbf{Simpler alternatives.} In the pre-registered runs covariance-aware weighting beats Top5 ($+0.0062$, CI $[+0.0034,+0.0089]$) but is not clearly better than LR ($+0.0004$, CI $[-0.0011,+0.0013]$), and LR is better on both real-error test sets; over all runs it is slightly ahead of LR ($+0.0016$, $[+0.0011,+0.0020]$).
+Over all runs, uniform weights on the 29 columns reach AUROC 0.919 and the fitted combiners 0.924--0.929; even covariance-aware weights fitted on the true noise mask\orc{} reach only 0.932.
+The fitted weights follow the layer pattern above: the final-layer columns receive 55--81\% of the weight (cc1) on the CIFAR-based data and 63--72\% on DTD, Flowers-102 and Pets, but only 10--34\% on MedMNIST, EuroSAT and Fashion-MNIST.
+Fitted weights can fail badly. On PathMNIST with 40\% instance-dependent noise, S1, S2 and LR are 0.06--0.09 AUROC below the best fixed detector\orc{} of the run for every backbone, while Top5 is never more than 0.04 below.
+On Food-101N the covariance-aware weights do not help at all: S1 (0.880) and S2 (0.876) are below LR (0.884), Top5 and the final layer averaged over $k$ (both 0.888), and even weights fitted on the verification labels\orc{} (0.884) do not beat this simple average; the original selection (0.890) comes close to the final layer with the best $k$\orc{} (0.891).
+On the same features, the original method beats SimiFeat by $+0.016$ and WANN by $+0.046$ in the pre-registered runs ($+0.024$ and $+0.049$ over all runs; scoring rules only, not the full published pipelines).
+
+\textbf{Ensembling.} Averaging the final-layer scores of three backbones (M2) is the best detector on all three verified real-error sets (C10, C100 and Food-101N), ahead of the 87-column weighting M1, which is best on the synthetic noise and CIFAR-N.
+
+\begin{table}[t]
+\centering\small
+\caption{\textbf{Real label errors at low FPR}: TPR at 1\% and 5\% FPR. Single-backbone methods: mean over backbones and fits. Base rates: 0.0054 (C10 test), 0.0585 (C100 test), 0.402 (CIFAR-100N human labels), 0.185 (Food-101N). Bold: best.}
+\label{tab:real}
+\setlength\tabcolsep{4.4pt}
+\begin{tabular}{@{}lcccccccc@{}}
+\toprule
+& \multicolumn{2}{c}{C10 test (54 errors)} & \multicolumn{2}{c}{C100 test (585)} & \multicolumn{2}{c}{CIFAR-100N} & \multicolumn{2}{c}{Food-101N (10{,}663)} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}\cmidrule(l){8-9}
+FPR & 1\% & 5\% & 1\% & 5\% & 1\% & 5\% & 1\% & 5\% \\
+\midrule
+final layer, mean over $k$ & 0.259 & 0.512 & 0.061 & 0.232 & 0.365 & 0.642 & 0.170 & 0.460 \\
+layer profile & 0.185 & 0.463 & 0.060 & 0.216 & 0.302 & 0.563 & 0.108 & 0.356 \\
+WANN & 0.123 & 0.420 & 0.032 & 0.170 & 0.073 & 0.381 & 0.033 & 0.165 \\
+SimiFeat & 0.265 & 0.512 & 0.071 & 0.234 & 0.282 & 0.611 & 0.063 & 0.264 \\
+original (selection) & 0.259 & 0.525 & 0.059 & 0.230 & 0.370 & 0.608 & 0.177 & 0.491 \\
+LR & 0.270 & 0.529 & 0.073 & 0.270 & 0.388 & 0.656 & 0.164 & 0.453 \\
+S1: cov.-aware (conf) & 0.253 & 0.531 & 0.064 & 0.234 & 0.383 & 0.664 & 0.125 & 0.421 \\
+M2: 3 backbones, ensemble & \textbf{0.352} & \textbf{0.574} & \textbf{0.096} & \textbf{0.301} & 0.517 & 0.758 & \textbf{0.246} & \textbf{0.572} \\
+M1: 3 backbones, cov.-aware & \textbf{0.352} & 0.565 & 0.094 & 0.251 & \textbf{0.526} & \textbf{0.777} & 0.158 & 0.500 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Low false-positive rates (Table~\ref{tab:real}).}
+At 1\% FPR the best method finds 35\% of the CIFAR-10 test errors, 10\% of the CIFAR-100 test errors and 25\% of the Food-101N errors. M2 or M1 has the highest TPR on every dataset (on Food-101N, M1 is below the original selection at 1\% FPR); among single-backbone methods, S1 is not better than the final layer averaged over $k$.
+Among the 5\% highest scores, 94\% (CIFAR-10 test) and 72\% (CIFAR-100 test) of the flagged labels are not annotated as errors, but only candidates proposed by confident learning were annotated. On Food-101N, M2 finds 23\% of the errors in this budget (at most 27\% are possible) with precision 0.85.
+
+\subsection{Injection-based validation}
+Injected flips replace clean labels both for fitting and for choosing a detector. Checked afterwards with the true labels\orc, this works only partly.
+\begin{itemize}[leftmargin=*,nosep]
+\item \textbf{Side effects.} With symmetric or pair noise, cc1 places 30\% of its flips on already-mislabeled examples; conf reduces this to 4\%, yet detection does not change (S1 $\approx$ S2).
+\item \textbf{Ranking depends on the noise.} The Spearman correlation between the AUROC of the 17 candidate detectors on injected flips and their true AUROC (cc1/conf) is 0.59/0.48 in the pre-registered runs; it is 0.83/0.78 for pair noise, 0.86/0.90 for CIFAR-10N and 0.85/0.86 for CIFAR-100 test, but 0.59/0.40 for symmetric noise, 0.43/0.45 for CNN-based noise, 0.50/0.43 for CIFAR-10 test and only 0.03/0.07 for pixel-space noise. The selected candidate is still on average within 0.005 of the best fixed detector\orc{}, except under pixel-space noise (0.011--0.013).
+\item \textbf{Harder flips.} Flipping to the most frequent other neighbour label (hard, conf\_hard) raises the median agreement of the flips from about 5\% to 24\% with symmetric or pair noise, but their AUROC no longer ranks the detectors ($\rho\approx-0.04$ in the pre-registered runs) and the selected candidate is 0.12--0.15 below the best fixed detector\orc.
+\item \textbf{Fitting the injection instead of the noise.} Gradient-boosted trees on all 87 columns recover injected flips best (AUROC 0.883 vs.\ 0.876 for M1) but are below M1 on every group of runs in Table~\ref{tab:main} except Food-101N (0.900 vs.\ 0.899), overall (0.913 vs.\ 0.938) and most clearly on CIFAR-10 test (0.717 vs.\ 0.912), so self-validation would choose the wrong combiner.
+\end{itemize}
+
+\textbf{How injected flips differ from real errors.}
+In the pre-registered runs a cc1 flip agrees with a median 2\% of its 50 final-layer neighbours and an actual error with 11\%, and the Kolmogorov--Smirnov (KS) distance between the two distributions is 0.34--0.35 for cc1 and conf. The distance is small for symmetric noise (0.13--0.17) and CIFAR-10N (0.11), but large for pair noise (0.45--0.48), pixel-space noise (0.41--0.42) and the CIFAR test sets (0.53--0.67), where the real errors agree with 18\% (CIFAR-100) and 40\% (CIFAR-10) of their neighbours.
+On Food-101N the verified errors themselves have almost no neighbour agreement (median 2\%), the KS distance is 0.26--0.29, and a detector's AUROC on injected flips differs from its AUROC on the real errors by at most 0.034 (0.09--0.16 on the other real-noise datasets), so the injection estimates absolute performance well there.
+Similar agreement distributions are not enough to predict the ranking, however: pair noise has one of the largest KS distances and the best ranking, symmetric noise one of the smallest and a moderate ranking.
+We cannot name one property that decides when self-validation works; the datasets also differ in domain, resolution, error rate and annotation.
+
+\subsection{Fundamental failure cases}
+Agreement is evidence about a label, not a certificate. Each score depends on the labels only through the indicators $\mathds 1[\tilde y_j=\tilde y_i]$, so it does not change when the classes are renamed: for every permutation $\sigma$ of the class names, $s_{r,k}(i;\,\sigma\circ\tilde y)=s_{r,k}(i;\,\tilde y)$, while the set of correct labels changes (numerically, a cyclic renaming leaves all 29 scores unchanged).
+Every agreement-based detector with this invariance therefore scores a labelling and a renamed copy identically (detectors that use class-specific information, such as a trained classifier, are not covered).
+We tested when the assumption ``wrong labels disagree with their neighbours'' breaks, using label vectors built from the clean labels (DINOv2 on CIFAR-10 test and BloodMNIST, CLIP on DTD; final layer averaged over $k$):
+\begin{itemize}[leftmargin=*,nosep]
+\item \textbf{High agreement is not sufficient.} We relabeled a seed example and its $m{-}1$ nearest same-class neighbours as the most confusable class, on top of 10\% symmetric noise. A single flip is easy to detect (AUROC 0.96--0.99). For $m\ge10$ the cluster's agreement rises to 0.3--0.7 and none of its examples is among the 5\% highest scores, while about half of the other errors are. Its AUROC falls to 0.70--0.85 at $m{=}200$ on CIFAR-10 test and BloodMNIST, and to 0.35--0.53 for $m\ge20$ on DTD. Such clusters can escape detection, although how much depends on the data and the detector (on BloodMNIST the profile still reaches 0.87 at $m{=}200$). Swapping two classes gives AUROC 0.37--0.47: the swapped labels look \emph{more} reliable than correct ones.
+\item \textbf{High agreement is not necessary.} With the clean labels, 0.6--45\% (median 12.5\%) of the correct labels disagree with most of their 10 final-layer neighbours, across the 42 backbone--image-set pairs. These atypical or ambiguous examples are flagged although they are correct.
+\end{itemize}
+Finding a wrong label is also not the same as finding the right one. A label-only correction that repeatedly replaces each label by the majority label of its 10 final-layer neighbours (no classifier is retrained) \emph{lowers} the accuracy of clean labels to 96.3\% (CIFAR-10 test), 85.4\% (BloodMNIST) and 59.1\% (DTD) after ten rounds, because correct atypical labels are overwritten, and from noisy starting labels it ends at similar or lower values.
+
+\section{Limitations}
+\begin{enumerate}[leftmargin=*,nosep]
+\item \textbf{Confirmatory scope and real errors.} Only P1--P4 on 90 runs are confirmatory; their CIs over 12 correlated clusters are optimistic, and 84 of the 90 runs use synthetic noise. The rest of the benchmark is descriptive and includes the image sets used during development. Verified real errors come from three datasets: the CIFAR test sets are small and annotated only for confident-learning candidates, and Food-101N has binary verification labels, graphs on the verified subset and no CIs.
+\item \textbf{Descriptive analyses.} The equicorrelation model, the probes and all \orc{} quantities use clean labels, so they cannot be applied to a new dataset. The compared image sets differ in many ways at once, and the failure cases use three backbone--dataset pairs.
+\item \textbf{Limited baselines.} WANN and SimiFeat were run only on our features; training-based detectors and downstream training were not evaluated. All backbones are ViTs of similar size.
+\end{enumerate}
+
+\section{Conclusion}
+Intermediate layers can carry complementary evidence about label errors, but averaging them helps only when many layers are similarly informative and moderately correlated, as on MedMNIST, EuroSAT and Fashion-MNIST; on CIFAR, Flowers-102, Pets and Food-101N the final layer dominates.
+Covariance-aware weights fitted on injected flips gave at most small gains, were not consistently better than simpler alternatives and failed under some instance-dependent noise, while a plain ensemble of three backbones was the best detector of the verified real errors.
+Whether injected flips can rank detectors depends strongly on the noise, and no simple property of the flips predicted it.
+Agreement also has limits that no weighting removes: consistent errors can escape detection, correct atypical labels are flagged, and at 1\% FPR only 10--35\% of the verified real errors are found. Realistic injection operators and more verified-error datasets are the key next steps.
+
+\paragraph{Code and AI-use acknowledgement.}
+Code, labels and per-run results are available at \href{https://github.com/arifcetinai/layerwise-label-agreement}{\texttt{github.com/arifcetinai/layerwise-label-agreement}}.
+
+
+AI assistants (ChatGPT and Claude) were used for literature search, coding support, and grammar correction; detailed AI usage is described in the README.
+The research questions, methodology, experiments, analysis and conclusions are the author's own, and the author is responsible for all content.
+
+\clearpage
+\printbibliography[title=References]
+
+\end{document}

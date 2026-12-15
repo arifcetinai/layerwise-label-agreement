@@ -1,0 +1,72 @@
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{watml}[2026/12/15 Minimal report dependencies]
+\RequirePackage{amsmath,amsfonts,amssymb}
+\RequirePackage{booktabs,multirow,graphicx}
+\RequirePackage{dsfont}
+\RequirePackage[shortlabels]{enumitem}
+\RequirePackage[colorlinks,linkcolor=black,citecolor=black,urlcolor=black,bookmarks=true,hypertexnames=false]{hyperref}
+\usepackage[english]{babel}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}    % use 8-bit T1 fonts
+\usepackage{csquotes}
+\usepackage[backend=biber,style=authoryear,sorting=nyt,giveninits=true,uniquename=false,uniquelist=false,maxcitenames=2,maxbibnames=9,defernumbers=true,url=false,doi=false,isbn=false]{biblatex}
+% uniquename=false, uniquelist=false, sorting=nyt, backref=false
+% https://tex.stackexchange.com/questions/505654/conflict-options-package-biblatex-warning
+
+\renewbibmacro{in:}{%
+	\ifentrytype{article}{}{%
+		\printtext{\bibstring{in}\intitlepunct}}}
+\renewbibmacro*{volume+number+eid}{%
+	\printfield{volume}%
+	%  \setunit*{\adddot}% DELETED
+	\setunit*{\addnbspace}% NEW (optional); there's also \addnbthinspace
+	\printfield{number}%
+	\setunit{\addcomma\space}%
+	\printfield{eid}}
+%\DeclareFieldFormat[article]{number}{\mkbibparens{#1}} 
+\renewbibmacro*{volume+number+eid}{%
+	\setunit*{\addcomma\space}% NEW
+	\printfield{volume}%
+	%  \setunit*{\adddot}% DELETED
+	\setunit*{\addcomma\space}% NEW
+	\printfield{number}%
+	\setunit{\addcomma\space}%
+	\printfield{eid}
+}
+\DeclareFieldFormat[article]{volume}{\bibstring{volume}~#1}% volume of a journal
+\DeclareFieldFormat[article]{number}{\bibstring{number}~#1}% number of a journal
+
+\newbibmacro{string+doiurlisbn}[1]{%
+  \iffieldundef{doi}{%
+    \iffieldundef{url}{%
+      \iffieldundef{isbn}{%
+        \iffieldundef{issn}{%
+          #1%
+        }{%
+          \href{http://books.google.com/books?vid=ISSN\thefield{issn}}{#1}%
+        }%
+      }{%
+        \href{http://books.google.com/books?vid=ISBN\thefield{isbn}}{#1}%
+      }%
+    }{%
+      \href{\thefield{url}}{#1}%
+    }%
+  }{%
+    \href{http://dx.doi.org/\thefield{doi}}{#1}%
+  }%
+}
+\DeclareFieldFormat*{title}{\usebibmacro{string+doiurlisbn}{\mkbibquote{#1}}} 
+\setlength\bibitemsep{.8\baselineskip}
+
+\defbibheading{bibliography}[\bibname]{%
+  \section*{#1}%
+  \markboth{#1}{#1}
+}
+%\renewcommand*{\bibfont}{\small}
+
+% in case of natbib
+\newcommand{\citet}{\textcite}
+\newcommand{\citep}{\parencite}
+
+
+

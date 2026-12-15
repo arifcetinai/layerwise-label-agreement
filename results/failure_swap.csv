@@ -1,0 +1,4 @@
+unit,rename_max_change_of_any_score,swap_auroc_swapped,swap_auroc_other_errors
+dino_c10test,0.0,0.37870422654807145,0.9971044193405169
+dino_blood,0.0,0.37356884905722576,0.9884941005454031
+clip_dtd,0.0,0.4737878915138649,0.9736005924020283
