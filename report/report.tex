@@ -39,6 +39,8 @@ Averaging agreement over layers helps when many layers are almost as informative
 Layer weights fitted only on label flips that we inject ourselves gave a small gain in a pre-registered evaluation, were not consistently better than logistic regression, and failed under instance-dependent noise on PathMNIST. A plain ensemble of three backbones was the best detector of verified real errors.
 How well injected flips rank detectors depends strongly on the noise: well for pair noise and CIFAR-10N, hardly at all for pixel-space instance-dependent noise.
 At 1\% false-positive rate the best method finds only 10--35\% of the verified errors, and controlled experiments show that neighbour agreement is neither sufficient nor necessary for a correct label.
+Code, labels and experimental results are available on
+\href{https://github.com/arifcetinai/layerwise-label-agreement}{\textbf{GitHub}}.
 \end{abstract}
 
 \section{Introduction}
@@ -324,10 +326,7 @@ Covariance-aware weights fitted on injected flips gave at most small gains, were
 Whether injected flips can rank detectors depends strongly on the noise, and no simple property of the flips predicted it.
 Agreement also has limits that no weighting removes: consistent errors can escape detection, correct atypical labels are flagged, and at 1\% FPR only 10--35\% of the verified real errors are found. Realistic injection operators and more verified-error datasets are the key next steps.
 
-\paragraph{Code and AI-use acknowledgement.}
-Code, labels and per-run results are available at \href{https://github.com/arifcetinai/layerwise-label-agreement}{\texttt{github.com/arifcetinai/layerwise-label-agreement}}.
-
-
+\paragraph{AI-use acknowledgement.}
 AI assistants (ChatGPT and Claude) were used for literature search, coding support, and grammar correction; detailed AI usage is described in the README.
 The research questions, methodology, experiments, analysis and conclusions are the author's own, and the author is responsible for all content.
 
